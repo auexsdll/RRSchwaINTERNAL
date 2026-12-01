@@ -1,0 +1,55 @@
+#include <winver.h>
+
+#define IDR_DLL       100
+#define IDR_INJECTOR  101
+#define IDR_MAPPER    102
+#define IDR_DRIVER    103
+#define IDR_FAILWAV   104
+#define IDR_ONAYWAV   105
+#define IDR_LOGO      106
+#define IDR_REVOKED   107
+#define IDR_PROXY     108
+#define IDR_APPICON   1
+#define IDR_MANIFEST  2
+
+IDR_APPICON   ICON      "src\\app.ico"
+IDR_MANIFEST  24        "src\\app.manifest"
+
+IDR_DLL       RCDATA    "payloads\\RobRunInternal.dll"
+IDR_INJECTOR  RCDATA    "payloads\\ioctl-injector.exe"
+IDR_MAPPER    RCDATA    "payloads\\orelia-mapper.exe"
+IDR_DRIVER    RCDATA    "payloads\\orelia-ioctl.sys"
+IDR_FAILWAV   RCDATA    "payloads\\fail.wav"
+IDR_ONAYWAV   RCDATA    "payloads\\onay.wav"
+IDR_LOGO      RCDATA    "payloads\\logo.png"
+IDR_REVOKED   RCDATA    "payloads\\revoked.txt"
+IDR_PROXY     RCDATA    "payloads\\d3d11.dll"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 3,3,4,0
+ PRODUCTVERSION 3,3,4,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "SCHWAPRIV"
+            VALUE "FileDescription", "SchwaPriv Internal loader"
+            VALUE "FileVersion", "3.3.4.0"
+            VALUE "InternalName", "SchwaINTERNAL"
+            VALUE "LegalCopyright", "SCHWAPRIV"
+            VALUE "OriginalFilename", "SchwaINTERNAL.exe"
+            VALUE "ProductName", "SchwaPriv Internal"
+            VALUE "ProductVersion", "3.3.4.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

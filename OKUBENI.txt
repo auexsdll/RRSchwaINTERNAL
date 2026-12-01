@@ -1,0 +1,85 @@
+SCHWAPRIV INTERNAL 3.3.4 — SchwaINTERNAL.exe
+=============================================
+
+TEK DOSYA. Baska hicbir sey gerekmez.
+
+Kullanim
+--------
+1) SchwaINTERNAL.exe'yi sag tik -> "Yonetici olarak calistir".
+   (Yonetici degilse kendisi UAC ister.)
+2) Anahtarini yapistir, "Login & Inject" bas. Onceki anahtar artik onceden
+   yazili gelmez; her acilista bos alandan girilir.
+3) Sirayla:
+     - anahtar cevrimdisi dogrulanir (imza + son kullanma + iptal listesi)
+     - sunucuya sorulur: https://schwapriv.cc/api/verify
+     - onaylanirsa OBS kontrol edilir, oyun baslatilir, menu enjekte edilir
+4) Oyunu program baslattiysa enjeksiyon 20 sn, 13 sn ve 30 sn sonra
+   denenir. Uc deneme de basarisiz olursa "Injection failed" gorunur ve
+   panelde urun + surum bilgisiyle Critical kaydi olusur.
+5) Oyun acilinca INSERT ile menuyu ac.
+6) Menu yuklendikten yaklasik 9 saniye sonra pencere kendini kapatir.
+   Oturum arka planda gizli bir heartbeat ile acik kalir (5 dakikada bir
+   kontrol). Boylece oyun sirasinda hile modulunu tutan bir surec kalmaz.
+
+7) SURUCUSUZ MOD (Secure Boot / Memory Integrity / TPM acik)
+   Windows bu makinelerde imzasiz kernel surucusu calistirmaz. Loader bunu
+   otomatik algilar ve surucu yerine oyun klasorune bir "d3d11.dll" proxy'si
+   kurar; menuyu oyun kendi icinde yukler. Kernel'e dokunulmaz.
+     - Oyun kapali olmali (dosya degisecegi icin).
+     - Kurulum kalicidir; kaldirmak icin: SchwaINTERNAL.exe --proxy-off
+     - Oyun klasoru ve SB/HVCI durumu: SchwaINTERNAL.exe --game-dir
+
+Sunucu kararlari
+----------------
+  SUCCESS            -> onay sesi calar, enjeksiyon baslar
+  EXPIRED            -> "EXPIRED" uyarisi + fail sesi, program kapanir
+                        (sure bitince bir daha acilamaz: sunucu her seferinde
+                        EXPIRED dondurur)
+  HWID_MISMATCH      -> "Schwa Watch You" + fail sesi, kapanir; deneme admin
+                        panelindeki Critical listesine dusuyor
+  REVOKED            -> anahtar iptal edilmis
+  SUSPENDED          -> anahtar askiya alinmis
+  LICENSE_NOT_FOUND  -> anahtar veritabaninda yok; satıcı bir not biraktiysa
+                        "note:" satirinda sebebi gosterilir
+  Sunucuya ulasilamazsa -> imzali anahtar hala gecerliyse cevrimdisi devam
+                        (suresi dolmussa yine EXPIRED)
+
+HWID
+----
+Her acilista anahtar yeniden dogrulanir. Makineye kilitlenir; parmak izi yedi
+bagimsiz kaynaktan olusur:
+
+  SMBIOS UUID, MachineGuid, anakart seri no, BIOS seri no, CPU kimligi,
+  sistem diski seri no, fiziksel ag karti MAC adresi
+
+Her kaynak ayri SHA-256 olarak saklanir. Panel 7 kaynaktan en az 5'i (5-6
+kaynak varsa 4'u) hala eslestiginde makineyi kabul eder; disk veya ag karti
+degisimi anahtari kilitlemez. Baska PC'de denemek "Schwa Watch You" ekranini
+acar ve panele kayit birakir.
+
+Gereksinimler
+-------------
+- Windows 10/11 64-bit
+- OBS Studio 33.0.3 (graphics-hook64.dll 312680 bayt) — enjeksiyon OBS
+  uzerinden yapiliyor. OBS'i guncelleme; surum farkliysa program bunu
+  soyler ve enjeksiyon yapmaz.
+- Core isolation / Memory integrity KAPALI olmali (surucu yuklenemez).
+- Roblox / ROB RUN kurulu ve Steam hesabinda oturum acik.
+
+Guncelleme
+----------
+Her acilista GitHub'daki en son surum kontrol edilir; daha yeni bir surum
+varsa indirilir ve program kendini yeniden baslatir.
+
+Notlar
+------
+- Antivirus (ozellikle Defender) enjekte edicileri sezgisel yakalayabilir.
+  Klasoru istisnaya ekle.
+- Program bilesenlerini (DLL, surucu, enjektor) kendi klasorunde gecici bir
+  alt klasore acar (gizlemez), is bitince siler. Kalici kurulum yapmaz,
+  Windows hizmeti birakmaz.
+- Komut satiri:
+     SchwaINTERNAL.exe --hwid
+     SchwaINTERNAL.exe --verify SP-....
+
+Destek: Discord @duygularsahte
