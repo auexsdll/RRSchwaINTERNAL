@@ -13,6 +13,17 @@ if errorlevel 1 (
 
 if not exist build mkdir build
 
+rem --- driverless proxy variants (embedded resources) ------------------------
+if not exist payloads\d3d11.dll     goto buildproxy
+if not exist payloads\dxgi.dll      goto buildproxy
+if not exist payloads\xinput1_4.dll goto buildproxy
+goto proxydone
+:buildproxy
+echo [0/3] driverless proxies
+call proxy\build_proxy.bat
+if errorlevel 1 exit /b 1
+:proxydone
+
 echo [1/3] resources
 rc /nologo /fo build\resources.res src\resources.rc
 if errorlevel 1 exit /b 1

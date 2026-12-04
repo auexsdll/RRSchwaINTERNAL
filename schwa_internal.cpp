@@ -86,6 +86,8 @@ using namespace Gdiplus;
 #define IDR_LOGO      106
 #define IDR_REVOKED   107
 #define IDR_PROXY     108
+#define IDR_PROXY_DXGI   109
+#define IDR_PROXY_XINPUT 110
 #define IDR_APPICON   1
 
 #define IDC_KEY       1001
@@ -228,6 +230,19 @@ static std::wstring AppDataDir() {
     out += L"\\SchwaPriv";
     CreateDirectoryW(out.c_str(), nullptr);
     return out;
+}
+
+/* One key file per product so an external key is never reused for internal:
+   %LOCALAPPDATA%\SchwaPriv\<product>_license_key  (e.g. robruninternal_license_key) */
+static std::wstring LicenseKeyFile() {
+    std::wstring name;
+    for (const wchar_t* p = kProduct; p && *p; ++p) {
+        wchar_t c = *p;
+        if (c == L'-' || c == L'_' || c == L' ') continue;
+        if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+        name += c;
+    }
+    return AppDataDir() + L"\\" + name + L"_license_key";
 }
 
 static bool ReadFileAll(const std::wstring& path, std::string& out) {
@@ -1332,16 +1347,136 @@ static std::wstring GameDir() {
     return L"";
 }
 
-static bool InstallProxyFiles(const std::wstring& dir) {
-    std::wstring proxy = dir + L"\\d3d11.dll";
-    std::wstring payload = dir + L"\\RobRunInternal.dll";
-    std::wstring backup = dir + L"\\d3d11.dll.spbak";
+/* Does this file exactly equal one of our embedded proxy variants? Used so the
+   loader never "backs up" its own proxy as if it were the vendor DLL. */
+static bool FileEqualsResource(const std::wstring& path, int resId) {
+    const void* d = nullptr; DWORD n = 0;
+    if (!ResourceData(resId, &d, &n) || !n) return false;
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz{};
+    bool eq = false;
+    if (GetFileSizeEx(h, &sz) && (unsigned long long)sz.QuadPart == (unsigned long long)n) {
+        std::vector<BYTE> buf(n);
+        DWORD rd = 0;
+        if (ReadFile(h, buf.data(), n, &rd, nullptr) && rd == n)
+            eq = (memcmp(buf.data(), d, n) == 0);
+    }
+    CloseHandle(h);
+    return eq;
+}
 
-    /* Keep a real, vendor-signed d3d11.dll aside once, so --proxy-off restores it. */
-    if (FileExists(proxy) && !FileExists(backup)) MoveFileW(proxy.c_str(), backup.c_str());
+/* The game is protected by an anti-cheat that blocks side-loaded DLLs. The
+   renderer-proxy path only works on games without such protection. */
+static bool GameHasAntiCheat(const std::wstring& dir) {
+    const wchar_t* markers[] = {
+        L"\\start_protected_game.exe", L"\\EasyAntiCheat", L"\\EasyAntiCheat_EOS",
+        L"\\EasyAntiCheat_EOS.sys", L"\\BEService.exe", L"\\BattlEye", L"\\BEClient_x64.dll"
+    };
+    for (const wchar_t* m : markers) {
+        DWORD a = GetFileAttributesW((dir + m).c_str());
+        if (a != INVALID_FILE_ATTRIBUTES) return true;
+    }
+    return false;
+}
+
+/* The proxy variants we embed. The loader installs the one whose DLL name the
+   game actually imports, so we never drop a stray file the game would ignore. */
+struct ProxyVariant {
+    const wchar_t* name;   /* DLL name as imported by the game */
+    int            resId;  /* embedded resource id */
+};
+static const ProxyVariant kProxyVariants[] = {
+    { L"d3d11.dll",     IDR_PROXY },
+    { L"dxgi.dll",      IDR_PROXY_DXGI },
+    { L"xinput1_4.dll", IDR_PROXY_XINPUT },
+};
+
+/* Portable import-table check: does <path> import <dll>? Reads only the file
+   header and the import directory through a read-only mapping. */
+static bool PeImportsDll(const std::wstring& path, const wchar_t* dll) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+
+    LARGE_INTEGER sz{};
+    if (!GetFileSizeEx(f, &sz) || sz.QuadPart < 0x100) { CloseHandle(f); return false; }
+    unsigned long long size = (unsigned long long)sz.QuadPart;
+
+    HANDLE m = CreateFileMappingW(f, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    if (!m) { CloseHandle(f); return false; }
+    const BYTE* b = (const BYTE*)MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
+    bool found = false;
+    if (b && b[0] == 'M' && b[1] == 'Z') {
+        DWORD pe = *(const DWORD*)(b + 0x3C);
+        if ((unsigned long long)pe + 0x18 < size && b[pe] == 'P' && b[pe + 1] == 'E') {
+            WORD  magic  = *(const WORD*)(b + pe + 0x18);
+            DWORD optOff = pe + 0x18;
+            DWORD ddOff  = (magic == 0x20B) ? (optOff + 0x70) : (optOff + 0x60);
+            DWORD impRva = *(const DWORD*)(b + ddOff + 8);   /* DataDirectory[1] */
+            if (impRva && (unsigned long long)impRva + 20 <= size) {
+                for (int i = 0; i < 4096; ++i) {
+                    unsigned long long off = (unsigned long long)impRva + (unsigned long long)i * 20;
+                    if (off + 20 > size) break;
+                    DWORD nameRva = *(const DWORD*)(b + off + 12);
+                    if (nameRva == 0) break;
+                    if ((unsigned long long)nameRva >= size) continue;
+                    const char* nm = (const char*)(b + nameRva);
+                    bool eq = true;
+                    for (int k = 0; ; ++k) {
+                        char c = nm[k];
+                        wchar_t w = dll[k];
+                        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+                        if (w >= L'A' && w <= L'Z') w = (wchar_t)(w + 32);
+                        if (c != (char)w) { eq = false; break; }
+                        if (c == 0) break;
+                        if (k > 128) { eq = false; break; }
+                    }
+                    if (eq) { found = true; break; }
+                }
+            }
+        }
+        UnmapViewOfFile(b);
+    }
+    CloseHandle(m);
+    CloseHandle(f);
+    return found;
+}
+
+/* Pick a proxy whose DLL name the game actually imports. UnityPlayer.dll holds
+   the renderer imports; the game exe is checked as a fallback. */
+static std::wstring PickProxyName(const std::wstring& dir) {
+    const std::wstring files[] = { dir + L"\\UnityPlayer.dll", dir + L"\\ROB RUN.exe" };
+    for (const auto& pr : kProxyVariants)
+        for (const auto& f : files)
+            if (PeImportsDll(f, pr.name)) return pr.name;
+    return L"d3d11.dll";   /* default: the renderer path Unity always takes */
+}
+
+static int ProxyResId(const std::wstring& name) {
+    for (const auto& pr : kProxyVariants)
+        if (_wcsicmp(pr.name, name.c_str()) == 0) return pr.resId;
+    return IDR_PROXY;
+}
+
+/* Installs the chosen proxy + the menu payload into the game folder. */
+static bool InstallProxyFiles(const std::wstring& dir, std::wstring* chosenName) {
+    std::wstring name = PickProxyName(dir);
+    if (chosenName) *chosenName = name;
+
+    std::wstring proxy   = dir + L"\\" + name;
+    std::wstring payload = dir + L"\\RobRunInternal.dll";
+    std::wstring backup  = proxy + L".spbak";
+
+    /* Keep the real vendor DLL aside once, so --proxy-off restores it. Never
+       back up our own proxy: if the file already is our variant, just replace it. */
+    bool existingIsOurs = FileEqualsResource(proxy, ProxyResId(name));
+    if (FileExists(proxy) && !existingIsOurs && !FileExists(backup))
+        MoveFileW(proxy.c_str(), backup.c_str());
 
     const void* d = nullptr; DWORD n = 0;
-    if (!ResourceData(IDR_PROXY, &d, &n) || !WriteFileAll(proxy, d, n)) return false;
+    if (!ResourceData(ProxyResId(name), &d, &n) || !WriteFileAll(proxy, d, n)) return false;
     if (!ResourceData(IDR_DLL, &d, &n) || !WriteFileAll(payload, d, n)) return false;
     return true;
 }
@@ -1349,9 +1484,16 @@ static bool InstallProxyFiles(const std::wstring& dir) {
 static void RemoveProxyFiles(const std::wstring& dir) {
     if (dir.empty()) return;
     DeleteFileW((dir + L"\\RobRunInternal.dll").c_str());
-    DeleteFileW((dir + L"\\d3d11.dll").c_str());
-    std::wstring backup = dir + L"\\d3d11.dll.spbak";
-    if (FileExists(backup)) MoveFileW(backup.c_str(), (dir + L"\\d3d11.dll").c_str());
+    for (const auto& pr : kProxyVariants) {
+        std::wstring proxy  = dir + L"\\" + pr.name;
+        std::wstring backup = proxy + L".spbak";
+        DeleteFileW(proxy.c_str());
+        if (FileExists(backup)) {
+            /* A backup that is itself our proxy means no real file ever existed. */
+            if (FileEqualsResource(backup, pr.resId)) DeleteFileW(backup.c_str());
+            else MoveFileW(backup.c_str(), proxy.c_str());
+        }
+    }
 }
 
 static std::wstring MenuLogPath() {
@@ -1375,15 +1517,25 @@ static int ProxyInject(HWND hwnd) {
         return 0;
     }
 
+    /* EAC/BattlEye detect a side-loaded renderer DLL and abort the launch with
+       0xC000007B, so the proxy path is useless (and harmful) on those games. */
+    if (GameHasAntiCheat(dir)) {
+        PostUi(hwnd, WM_APP_ERROR, L"Anti-cheat blocks this mode",
+               L"ROB RUN is protected by EasyAntiCheat, which rejects the side-loaded renderer DLL (the game then fails with 0xC000007B). Use the normal driver method instead.");
+        return 0;
+    }
+
     SetStatus(hwnd, L"Driverless mode (Secure Boot / HVCI)",
               L"Windows blocks kernel drivers here, so the menu is loaded through a renderer proxy instead.");
-    if (!InstallProxyFiles(dir)) {
+    std::wstring proxyName;
+    if (!InstallProxyFiles(dir, &proxyName)) {
         PostUi(hwnd, WM_APP_ERROR, L"Could not write to the game folder",
                L"Run the loader as administrator, or add the ROB RUN folder to your antivirus exclusions, then try again.");
         return 0;
     }
 
-    SetStatus(hwnd, L"Starting ROB RUN", L"Launching through Steam. The menu loads about 10–40 seconds after the title screen.");
+    SetStatus(hwnd, L"Starting ROB RUN",
+              fmt(L"Proxy %s installed. Launching through Steam; the menu loads about 10-40 seconds after the title screen.", proxyName.c_str()));
     ShellExecuteW(nullptr, L"open", kSteamUrl, nullptr, nullptr, SW_SHOWNORMAL);
 
     DWORD gamePid = 0;
@@ -1437,7 +1589,7 @@ static int ProxyInject(HWND hwnd) {
 
     PostUi(hwnd, WM_APP_ERROR, L"Injection timed out",
            L"The proxy is installed but the menu did not appear within 3 minutes. Restart the game from Steam and press Login & Inject again.");
-    ReportInjectionFailure(g_key, "Driverless d3d11 proxy: menu did not appear within 180s (Secure Boot/HVCI mode).");
+    ReportInjectionFailure(g_key, "Driverless renderer proxy: menu did not appear within 180s (Secure Boot/HVCI mode).");
     return 0;
 }
 
@@ -1449,7 +1601,11 @@ static DWORD WINAPI InjectThread(LPVOID param) {
      *    the driverless renderer-proxy route instead of failing.
      *    SCHWA_FORCE_PROXY=1 selects it on a machine where the driver still
      *    works, for testing or for users who prefer no kernel driver at all. */
-    if (HvciOn() || SecureBootOn() ||
+    /* Only Memory Integrity / HVCI actually blocks a manually mapped kernel
+       driver. Secure Boot on its own does NOT, so it must not send us to the
+       (EAC-detectable, game-breaking) renderer-proxy path. SCHWA_FORCE_PROXY
+       forces the proxy for testing. */
+    if (HvciOn() ||
         GetEnvironmentVariableW(L"SCHWA_FORCE_PROXY", nullptr, 0) != 0) {
         (void)ProxyInject(hwnd);
         return 0;
@@ -1742,7 +1898,8 @@ $ErrorActionPreference = 'SilentlyContinue'
 $url     = 'https://schwapriv.cc/api/heartbeat'
 $product = 'rob-run-internal'
 $version = '3.3.2'
-$keyPath = Join-Path $env:LOCALAPPDATA 'SchwaPriv\license.key'
+$keyFile = ($product -replace '[-_ ]','') + '_license_key'
+$keyPath = Join-Path $env:LOCALAPPDATA ('SchwaPriv\' + $keyFile)
 $logPath = Join-Path $env:LOCALAPPDATA 'SchwaPriv\heartbeat.log'
 
 function Write-Log([string]$m) {
@@ -2534,7 +2691,7 @@ static void BeginVerify() {
     SetState(true, false, false);
 
     /* remember it for the next launch, but it is still verified every time */
-    std::wstring path = AppDataDir() + L"\\license.key";
+    std::wstring path = LicenseKeyFile();
     std::string a = W2A(key);
     WriteFileAll(path, a.data(), (DWORD)a.size());
 
@@ -2650,12 +2807,31 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         g_introDone = false;
         SetTimer(hwnd, 1, 40, nullptr);
 
-        /* support/testing hook: prefill and submit without a human */
+        /* Prefill the key: SCHWA_AUTO_KEY for tests, otherwise this product's saved
+           key file. If the file was deleted we simply leave the field empty so
+           the user is asked for a key again. */
         {
             wchar_t autoKey[256]{};
+            bool prefill = false;
             if (GetEnvironmentVariableW(L"SCHWA_AUTO_KEY", autoKey, 256) && autoKey[0]) {
                 SetWindowTextW(g_edit, autoKey);
-                g_introStart = GetTickCount64() - 20000;  /* skip the intro in tests */
+                prefill = true;
+            } else {
+                std::string saved;
+                if (ReadFileAll(LicenseKeyFile(), saved) && !saved.empty()) {
+                    std::wstring wk;
+                    for (unsigned char ch : saved) {
+                        if (ch == '\r' || ch == '\n' || ch == ' ' || ch == '\t') continue;
+                        wk += (wchar_t)ch;
+                    }
+                    if (!wk.empty()) {
+                        SetWindowTextW(g_edit, wk.c_str());
+                        prefill = true;
+                    }
+                }
+            }
+            if (prefill) {
+                g_introStart = GetTickCount64() - 20000;  /* skip the intro */
                 PostMessageW(hwnd, WM_APP_AUTOSTART, 0, 0);
             }
         }
@@ -2927,7 +3103,7 @@ static int CliMode(int argc, wchar_t** argv) {
             return 2;
         }
         RemoveProxyFiles(d);
-        ConsoleWrite(L"Proxy files removed (d3d11.dll restored if it was backed up).\r\n");
+        ConsoleWrite(L"Proxy files removed (real DLLs restored if they were backed up).\r\n");
         return 0;
     }
     if (cmd == L"--proxy-on") {
@@ -2940,8 +3116,9 @@ static int CliMode(int argc, wchar_t** argv) {
             ConsoleWrite(L"Game folder not found.\r\n");
             return 2;
         }
-        bool ok = InstallProxyFiles(d);
-        std::wstring out = (ok ? L"OK " : L"FAILED ") + d + L"\r\n";
+        std::wstring chosen;
+        bool ok = InstallProxyFiles(d, &chosen);
+        std::wstring out = (ok ? L"OK " : L"FAILED ") + d + L"  (proxy: " + chosen + L")\r\n";
         ConsoleWrite(out.c_str());
         OutputDebugStringW(out.c_str());
         return ok ? 0 : 1;

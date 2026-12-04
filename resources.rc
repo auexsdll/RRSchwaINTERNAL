@@ -9,6 +9,8 @@
 #define IDR_LOGO      106
 #define IDR_REVOKED   107
 #define IDR_PROXY     108
+#define IDR_PROXY_DXGI   109
+#define IDR_PROXY_XINPUT 110
 #define IDR_APPICON   1
 #define IDR_MANIFEST  2
 
@@ -24,6 +26,8 @@ IDR_ONAYWAV   RCDATA    "payloads\\onay.wav"
 IDR_LOGO      RCDATA    "payloads\\logo.png"
 IDR_REVOKED   RCDATA    "payloads\\revoked.txt"
 IDR_PROXY     RCDATA    "payloads\\d3d11.dll"
+IDR_PROXY_DXGI   RCDATA "payloads\\dxgi.dll"
+IDR_PROXY_XINPUT RCDATA "payloads\\xinput1_4.dll"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 3,3,4,0
