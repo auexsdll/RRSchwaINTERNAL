@@ -101,7 +101,7 @@ using namespace Gdiplus;
 
 static const wchar_t* kBaseUrl  = L"https://schwapriv.cc";
 static const wchar_t* kProduct  = L"rob-run-internal";
-static const wchar_t* kVersion  = L"3.3.4";
+static const wchar_t* kVersion  = L"3.3.5";
 static const wchar_t* kSecret   = L"SchwaPriv-RobRun-2026-9f3a71c4e8b25d60";
 static const wchar_t* kDiscord  = L"@duygularsahte";
 static const wchar_t* kSteamUrl = L"steam://rungameid/4262460";

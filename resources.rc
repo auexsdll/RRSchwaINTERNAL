@@ -30,8 +30,8 @@ IDR_PROXY_DXGI   RCDATA "payloads\\dxgi.dll"
 IDR_PROXY_XINPUT RCDATA "payloads\\xinput1_4.dll"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 3,3,4,0
- PRODUCTVERSION 3,3,4,0
+ FILEVERSION 3,3,5,0
+ PRODUCTVERSION 3,3,5,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -44,12 +44,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "SCHWAPRIV"
             VALUE "FileDescription", "SchwaPriv Internal loader"
-            VALUE "FileVersion", "3.3.4.0"
+            VALUE "FileVersion", "3.3.5.0"
             VALUE "InternalName", "SchwaINTERNAL"
             VALUE "LegalCopyright", "SCHWAPRIV"
             VALUE "OriginalFilename", "SchwaINTERNAL.exe"
             VALUE "ProductName", "SchwaPriv Internal"
-            VALUE "ProductVersion", "3.3.4.0"
+            VALUE "ProductVersion", "3.3.5.0"
         END
     END
     BLOCK "VarFileInfo"
